@@ -11,54 +11,90 @@ import https from "node:https";
  */
 
 /**
- * Trích xuất địa chỉ IPv4 nhúng từ IPv4-mapped (::ffff:x.x.x.x hoặc ::ffff:high:low)
- * hoặc IPv4-compatible (::x.x.x.x hoặc ::high:low, deprecated RFC 4291).
+ * Mở rộng địa chỉ IPv6 (đã bỏ dấu ngoặc vuông) thành mảng 8 hextet 16-bit (0..65535).
+ * Hỗ trợ dạng nén `::` lẫn IPv4-embedded cuối chuỗi (vd: `::ffff:127.0.0.1`).
+ */
+function parseIpv6Hextets(raw: string): number[] | null {
+  let addr = raw.split("%")[0].toLowerCase();
+  if (!addr.includes(":")) return null;
+
+  // Nếu phần cuối chứa IPv4 chấm (vd `64:ff9b::127.0.0.1`), chuyển 4 octet thành 2 hextet
+  const lastColon = addr.lastIndexOf(":");
+  const tail = addr.slice(lastColon + 1);
+  if (tail.includes(".")) {
+    const octets = tail.split(".");
+    if (octets.length !== 4 || !octets.every((o) => /^\d+$/.test(o))) {
+      return null;
+    }
+    const nums = octets.map(Number);
+    if (nums.some((n) => n < 0 || n > 255)) return null;
+    const h1 = ((nums[0] << 8) | nums[1]).toString(16);
+    const h2 = ((nums[2] << 8) | nums[3]).toString(16);
+    addr = `${addr.slice(0, lastColon + 1)}${h1}:${h2}`;
+  }
+
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right =
+    halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const totalProvided = left.length + right.length;
+
+  if (halves.length === 1 && totalProvided !== 8) return null;
+  if (halves.length === 2 && totalProvided >= 8) return null;
+
+  const missingZeros = halves.length === 2 ? 8 - totalProvided : 0;
+  const parts = [...left, ...Array(missingZeros).fill("0"), ...right];
+  if (parts.length !== 8 || !parts.every((p) => /^[0-9a-f]{1,4}$/.test(p))) {
+    return null;
+  }
+  return parts.map((p) => parseInt(p, 16));
+}
+
+function hextetsToIpv4(h1: number, h2: number): string {
+  return `${(h1 >> 8) & 0xff}.${h1 & 0xff}.${(h2 >> 8) & 0xff}.${h2 & 0xff}`;
+}
+
+/**
+ * Trích xuất địa chỉ IPv4 nhúng từ các tiền tố IPv6 transition:
+ * - IPv4-mapped `::ffff:0:0/96`
+ * - IPv4-translated / SIIT `::ffff:0:0:0/96`
+ * - IPv4-compatible `::/96` (trừ `::` và `::1`)
+ * - NAT64 `64:ff9b::/96` và `64:ff9b:1::/48`
+ * - 6to4 `2002::/16`
  */
 function extractEmbeddedIpv4(ip: string): string | null {
-  let s = ip;
-  if (s.startsWith("0:0:0:0:0:ffff:")) {
-    s = "::ffff:" + s.slice(15);
-  } else if (s.startsWith("0:0:0:0:0:0:")) {
-    s = "::" + s.slice(12);
-  }
+  const h = parseIpv6Hextets(ip);
+  if (!h) return null;
 
-  // 1. IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 hoặc WHATWG hex ::ffff:7f00:1)
-  if (s.startsWith("::ffff:")) {
-    const rest = s.slice(7);
-    if (rest.includes(".")) {
-      return rest;
-    }
-    const parts = rest.split(":");
-    if (parts.length === 2 && parts.every((p) => /^[0-9a-f]{1,4}$/i.test(p))) {
-      const high = parseInt(parts[0], 16);
-      const low = parseInt(parts[1], 16);
-      return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
-    }
-    if (parts.length === 1 && /^[0-9a-f]{1,4}$/i.test(parts[0])) {
-      const low = parseInt(parts[0], 16);
-      return `0.0.${(low >> 8) & 0xff}.${low & 0xff}`;
-    }
-  }
+  const isZeroFirst5 =
+    h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0;
+  const isZeroFirst4 = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0;
 
-  // 2. IPv4-compatible IPv6 (e.g. ::169.254.169.254 hoặc WHATWG hex ::a9fe:a9fe)
-  if (s.startsWith("::") && !s.startsWith("::ffff:")) {
-    const rest = s.slice(2);
-    if (!rest || rest === "1") {
-      return null; // :: (unspecified) và ::1 (loopback) được xử lý riêng
-    }
-    if (rest.includes(".")) {
-      return rest;
-    }
-    const parts = rest.split(":");
-    if (parts.length === 2 && parts.every((p) => /^[0-9a-f]{1,4}$/i.test(p))) {
-      const high = parseInt(parts[0], 16);
-      const low = parseInt(parts[1], 16);
-      return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
-    }
-    if (parts.length === 1 && /^[0-9a-f]{1,4}$/i.test(parts[0])) {
-      const low = parseInt(parts[0], 16);
-      return `0.0.${(low >> 8) & 0xff}.${low & 0xff}`;
-    }
+  // ::ffff:x.x.x.x
+  if (isZeroFirst5 && h[5] === 0xffff) {
+    return hextetsToIpv4(h[6], h[7]);
+  }
+  // ::ffff:0:x.x.x.x (SIIT / IPv4-translated)
+  if (isZeroFirst4 && h[4] === 0xffff && h[5] === 0) {
+    return hextetsToIpv4(h[6], h[7]);
+  }
+  // ::x.x.x.x (IPv4-compatible, excluding :: and ::1)
+  if (isZeroFirst5 && h[5] === 0 && (h[6] !== 0 || h[7] > 1)) {
+    return hextetsToIpv4(h[6], h[7]);
+  }
+  // NAT64 well-known prefix 64:ff9b::/96 or local-use 64:ff9b:1::/48
+  if (
+    h[0] === 0x0064 &&
+    h[1] === 0xff9b &&
+    ((h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) || h[2] === 1)
+  ) {
+    return hextetsToIpv4(h[6], h[7]);
+  }
+  // 6to4 2002::/16 -> embeds IPv4 in h[1], h[2]
+  if (h[0] === 0x2002) {
+    return hextetsToIpv4(h[1], h[2]);
   }
 
   return null;
@@ -78,7 +114,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     trimmed = trimmed.slice(1, -1);
   }
 
-  // ── Xử lý IPv4-mapped & IPv4-compatible IPv6 (chống bypass SEC-01 & SEC-04) ──
+  // ── Xử lý IPv4-mapped / SIIT / NAT64 / 6to4 / IPv4-compatible ──
   const embeddedIpv4 = extractEmbeddedIpv4(trimmed);
   if (embeddedIpv4) {
     return isPrivateOrReservedIp(embeddedIpv4);
@@ -126,20 +162,27 @@ export function isPrivateOrReservedIp(ip: string): boolean {
     return false;
   }
 
-  // ── IPv6 Check ──
+  // ── IPv6 Check (dựa trên hextets đã chuẩn hóa đầy đủ 8 nhóm) ──
   if (trimmed.includes(":")) {
-    // Loopback ::1
-    if (trimmed === "::1" || trimmed === "0:0:0:0:0:0:0:1") return true;
-    // Unspecified ::
-    if (trimmed === "::" || trimmed === "0:0:0:0:0:0:0:0") return true;
-    // ULA fc00::/7 — bắt đầu bằng fc hoặc fd
-    if (/^f[cd]/i.test(trimmed)) return true;
-    // Link-local fe80::/10 — bắt đầu bằng fe8, fe9, fea, feb
-    if (/^fe[89ab]/i.test(trimmed)) return true;
-    // Multicast ff00::/8 — bắt đầu bằng ff
-    if (/^ff/i.test(trimmed)) return true;
+    const h = parseIpv6Hextets(trimmed);
+    if (!h) return true; // IPv6 không hợp lệ -> fail-closed
+
+    const allZeroExceptLast =
+      h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0 && h[6] === 0;
+    // Unspecified :: (0:0:0:0:0:0:0:0) or Loopback ::1 (0:0:0:0:0:0:0:1)
+    if (allZeroExceptLast && (h[7] === 0 || h[7] === 1)) return true;
+    // ULA fc00::/7
+    if ((h[0] & 0xfe00) === 0xfc00) return true;
+    // Link-local fe80::/10
+    if ((h[0] & 0xffc0) === 0xfe80) return true;
+    // Deprecated site-local fec0::/10
+    if ((h[0] & 0xffc0) === 0xfec0) return true;
+    // Multicast ff00::/8
+    if ((h[0] & 0xff00) === 0xff00) return true;
     // Documentation 2001:db8::/32
-    if (/^2001:0?db8/i.test(trimmed)) return true;
+    if (h[0] === 0x2001 && h[1] === 0x0db8) return true;
+    // Discard-Only 100::/64
+    if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
 
     return false;
   }
@@ -180,9 +223,8 @@ export function isPrivateOrReservedHost(hostname: string): boolean {
 
 export interface IsPublicHttpUrlOptions {
   /**
-   * Nếu `true`, bỏ qua kiểm tra private IP / loopback.
-   * Mặc định: `process.env.NODE_ENV !== 'production'`
-   * (tức là tự động cho phép private URL trong môi trường dev/test).
+   * Nếu `true`, cho phép private IP / loopback (chủ động opt-in cho local dev/test).
+   * Mặc định: `false` (fail-closed ở mọi môi trường).
    */
   allowPrivate?: boolean;
 }
@@ -199,8 +241,7 @@ export function isPublicHttpUrl(
     const parsed = new URL(urlString);
     if (!["http:", "https:"].includes(parsed.protocol)) return false;
 
-    const allowPrivate =
-      options.allowPrivate ?? process.env.NODE_ENV !== "production";
+    const allowPrivate = options.allowPrivate ?? false;
     if (allowPrivate) return true;
 
     return !isPrivateOrReservedHost(parsed.hostname);
@@ -261,8 +302,7 @@ export async function resolveAndValidateDns(
   hostname: string,
   options: DnsValidationOptions = {},
 ): Promise<DnsValidationResult> {
-  const allowPrivate =
-    options.allowPrivate ?? process.env.NODE_ENV !== "production";
+  const allowPrivate = options.allowPrivate ?? false;
 
   // 1. Nếu hostname là cú pháp IP thô hoặc localhost
   if (isPrivateOrReservedHost(hostname)) {
@@ -449,7 +489,7 @@ export async function resolveSafeRedirectChain(
         const loc = res.headers["location"] || res.headers["Location"];
         locationHeader = Array.isArray(loc) ? loc[0] : loc;
       } else {
-        const pinnedIp = dnsResult.ips[0];
+        const pinnedIp = dnsResult.ips[0].replace(/^\[|\]$/g, "");
         const client = parsed.protocol === "https:" ? https : http;
 
         const { status: fetchedStatus, location: fetchedLocation } =

@@ -1,0 +1,201 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import crypto from "node:crypto";
+import {
+  isPrivateOrReservedIp,
+  isPrivateOrReservedHost,
+  isPublicHttpUrl,
+  resolveAndValidateDns,
+  resolveSafeRedirectChain,
+  createJwksKeyResolver,
+  validateSatelliteAccessTokenClaims,
+  CAMERA_STATUS,
+  KAFKA_TOPICS,
+  KAFKA_CONSUMER_GROUPS,
+  EVENT_BUS_CONSTANTS,
+  PERMISSIONS,
+  ppeCameraStatusChangedPayloadSchema,
+} from "../dist/index.js";
+
+describe("@smart-ppe/common Shared Contracts Test Suite", () => {
+  describe("url.helper SSRF fail-closed & IPv6 bypass protection", () => {
+    it("defaults allowPrivate to false even outside NODE_ENV=production", async () => {
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = "development";
+      try {
+        assert.equal(isPublicHttpUrl("http://127.0.0.1:8080/hook"), false);
+        assert.equal(isPublicHttpUrl("http://localhost:9000"), false);
+        assert.equal(isPublicHttpUrl("http://169.254.169.254/latest/meta-data"), false);
+        assert.equal(isPublicHttpUrl("https://hooks.example.com/webhook"), true);
+        assert.equal(
+          isPublicHttpUrl("http://localhost:9000", { allowPrivate: true }),
+          true,
+        );
+
+        const dnsRes = await resolveAndValidateDns("api.example.com", {
+          dnsLookup: async () => [{ address: "10.0.0.5", family: 4 }],
+        });
+        assert.equal(dnsRes.isValid, false);
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+      }
+    });
+
+    it("blocks IPv6 transition, compressed, expanded, and bracketed loopback/private addresses", () => {
+      const bypassVectors = [
+        "[::1]",
+        "::1",
+        "0000:0000:0000:0000:0000:0000:0000:0001",
+        "0000:0000:0000:0000:0000:0000:0000:0000",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        "::ffff:0:127.0.0.1",
+        "::ffff:0:a9fe:a9fe",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::7f00:1",
+        "64:ff9b:1::10.0.0.1",
+        "2002:7f00:0001::",
+        "2002:c0a8:0101::1",
+        "fd12:3456:789a::1",
+        "fe80::1",
+        "fec0::1",
+      ];
+
+      for (const ip of bypassVectors) {
+        assert.equal(
+          isPrivateOrReservedIp(ip),
+          true,
+          `Must detect ${ip} as private/reserved`,
+        );
+      }
+
+      assert.equal(isPrivateOrReservedIp("8.8.8.8"), false);
+      assert.equal(isPrivateOrReservedIp("2606:4700:4700::1111"), false);
+      assert.equal(isPrivateOrReservedHost("[::ffff:0:127.0.0.1]"), true);
+    });
+
+    it("rejects circular redirects and private redirect hops in resolveSafeRedirectChain", async () => {
+      const loopRes = await resolveSafeRedirectChain("https://example.com/a", {
+        dnsLookup: async () => [{ address: "93.184.216.34", family: 4 }],
+        httpFetcher: async (url) => ({
+          status: 302,
+          headers: {
+            location: url.endsWith("/a")
+              ? "https://example.com/b"
+              : "https://example.com/a",
+          },
+        }),
+      });
+      assert.equal(loopRes.isValid, false);
+      assert.match(loopRes.reason || "", /Circular redirect/i);
+
+      const ssrfRedirect = await resolveSafeRedirectChain("https://example.com/start", {
+        dnsLookup: async (host) =>
+          host === "example.com"
+            ? [{ address: "93.184.216.34", family: 4 }]
+            : [{ address: "127.0.0.1", family: 4 }],
+        httpFetcher: async () => ({
+          status: 302,
+          headers: { location: "http://127.0.0.1:8080/internal" },
+        }),
+      });
+      assert.equal(ssrfRedirect.isValid, false);
+    });
+  });
+
+  describe("jwks.helper runtime fetching, caching & claim validation", () => {
+    it("fetches JWKS over HTTP, caches by kid, refreshes on key rotation, and validates claims", async () => {
+      const pair1 = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const pair2 = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+      const jwk1 = { ...pair1.publicKey.export({ format: "jwk" }), kid: "k1", use: "sig", alg: "RS256" };
+      const jwk2 = { ...pair2.publicKey.export({ format: "jwk" }), kid: "k2", use: "sig", alg: "RS256" };
+
+      let activeKeys = [jwk1];
+      let requestCount = 0;
+
+      const server = http.createServer((_req, res) => {
+        requestCount++;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ keys: activeKeys }));
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address();
+      const jwksUri = `http://127.0.0.1:${port}/.well-known/jwks.json`;
+
+      try {
+        const resolver = createJwksKeyResolver({
+          jwksUri,
+          refreshCooldownMs: 0,
+        });
+
+        const pem1 = await resolver.resolveKey("k1");
+        assert.match(pem1, /BEGIN PUBLIC KEY/);
+        assert.equal(requestCount, 1);
+
+        // Cached in RAM -> no second network call
+        const pem1Cached = await resolver.resolveKey("k1");
+        assert.equal(pem1Cached, pem1);
+        assert.equal(requestCount, 1);
+
+        // Simulate key rotation
+        activeKeys = [jwk1, jwk2];
+        const pem2 = await resolver.resolveKey("k2", { forceRefresh: true });
+        assert.match(pem2, /BEGIN PUBLIC KEY/);
+        assert.notEqual(pem2, pem1);
+        assert.equal(requestCount, 2);
+
+        // Unknown kid negative-cached
+        await assert.rejects(() => resolver.resolveKey("unknown-kid"));
+        const countAfterUnknown = requestCount;
+        await assert.rejects(() => resolver.resolveKey("unknown-kid"));
+        assert.equal(requestCount, countAfterUnknown);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+
+      assert.equal(validateSatelliteAccessTokenClaims({ purpose: "ACCESS" }).valid, true);
+      assert.deepEqual(validateSatelliteAccessTokenClaims({}), {
+        valid: false,
+        statusCode: 401,
+        message: "Token không có quyền truy cập API nghiệp vụ",
+      });
+      assert.equal(
+        validateSatelliteAccessTokenClaims({ purpose: "ACCESS", type: "TEMP" }).statusCode,
+        401,
+      );
+      assert.equal(
+        validateSatelliteAccessTokenClaims({ purpose: "ACCESS", mustChangePassword: true }).statusCode,
+        403,
+      );
+      assert.equal(
+        validateSatelliteAccessTokenClaims({ purpose: "SSE_STREAM_TICKET" }, { isStreamPath: true }).valid,
+        true,
+      );
+    });
+  });
+
+  describe("Synced constants and Kafka schemas", () => {
+    it("exports full CAMERA_STATUS (including DEGRADED), 9 Kafka topics, IDENTITY_QUEUE_NAME, and full PERMISSIONS", () => {
+      assert.equal(CAMERA_STATUS.DEGRADED, "DEGRADED");
+      assert.equal(EVENT_BUS_CONSTANTS.IDENTITY_QUEUE_NAME, "events-identity-queue");
+      assert.equal(KAFKA_CONSUMER_GROUPS.CAMERA_SERVICE, "ppe-camera-consumer-group");
+      assert.equal(KAFKA_TOPICS.PPE_SITE_DELETED, "ppe.site.deleted");
+      assert.equal(KAFKA_TOPICS.PPE_ZONE_DELETED, "ppe.zone.deleted");
+      assert.equal(KAFKA_TOPICS.PPE_INCIDENT_CREATED, "ppe.incident.created");
+      assert.equal(PERMISSIONS.AUDIT_LOG_EXPORT, "AUDIT_LOG_EXPORT");
+      assert.equal(PERMISSIONS.PPE_BROKER_PUBLISH, "PPE_BROKER_PUBLISH");
+      assert.equal(PERMISSIONS.PPE_RELIABILITY_MANAGE, "PPE_RELIABILITY_MANAGE");
+
+      const parsed = ppeCameraStatusChangedPayloadSchema.safeParse({
+        cameraId: "01931580-0000-7000-8000-000000000001",
+        cameraCode: "CAM-01",
+        siteId: "01931580-0000-7000-8000-000000000002",
+        previousStatus: CAMERA_STATUS.CONNECTING,
+        currentStatus: CAMERA_STATUS.DEGRADED,
+        timestamp: new Date().toISOString(),
+      });
+      assert.equal(parsed.success, true);
+    });
+  });
+});

@@ -11,11 +11,21 @@ export const KAFKA_TOPICS = {
   // Topic cốt lõi: AI Camera Engine bắn sự kiện vi phạm PPE
   PPE_VIOLATION_DETECTED: "ppe.violation.detected",
 
+  // Sự kiện vòng đời sự cố (Transactional Outbox -> Kafka)
+  PPE_INCIDENT_CREATED: "ppe.incident.created",
+  PPE_INCIDENT_ASSIGNED: "ppe.incident.assigned",
+  PPE_INCIDENT_STATUS_CHANGED: "ppe.incident.status_changed",
+  PPE_INCIDENT_COMMENTED: "ppe.incident.commented",
+
   // Sự kiện xử lý và đóng sự cố vi phạm
   PPE_INCIDENT_RESOLVED: "ppe.incident.resolved",
 
   // Sự kiện thay đổi trạng thái camera (Online / Offline / Degraded)
   PPE_CAMERA_STATUS_CHANGED: "ppe.camera.status_changed",
+
+  // Sự kiện đồng bộ xóa công trường / khu vực
+  PPE_SITE_DELETED: "ppe.site.deleted",
+  PPE_ZONE_DELETED: "ppe.zone.deleted",
 
   // Sự kiện cảnh báo vượt ngưỡng an toàn tại công trường
   PPE_SITE_ALERT_TRIGGERED: "ppe.site.alert_triggered",
@@ -67,6 +77,7 @@ export type PPEDetectionClass =
 
 export const KAFKA_CONSUMER_GROUPS = {
   INCIDENT_SERVICE: "ppe-incident-consumer-group",
+  CAMERA_SERVICE: "ppe-camera-consumer-group",
   NOTIFICATION_SERVICE: "ppe-notification-consumer-group",
   REPORTING_SERVICE: "ppe-reporting-consumer-group",
   AUDIT_LOGGER: "ppe-audit-consumer-group",

@@ -5,6 +5,7 @@ import {
   PPE_DETECTION_CLASS,
   KAFKA_TOPICS,
 } from "../constants/kafka.constant";
+import { CAMERA_STATUS } from "../constants/camera.constant";
 
 /**
  * Zod Schema cho tọa độ Bounding Box (chuẩn hóa tỷ lệ [0, 1] hoặc pixel)
@@ -164,8 +165,8 @@ export const ppeCameraStatusChangedPayloadSchema = z.object({
   cameraId: z.string().uuid(),
   cameraCode: z.string(),
   siteId: z.string().uuid(),
-  previousStatus: z.enum(["ONLINE", "OFFLINE", "DEGRADED"]),
-  currentStatus: z.enum(["ONLINE", "OFFLINE", "DEGRADED"]),
+  previousStatus: z.nativeEnum(CAMERA_STATUS),
+  currentStatus: z.nativeEnum(CAMERA_STATUS),
   reason: z.string().optional(),
   timestamp: z.string().datetime(),
 });
