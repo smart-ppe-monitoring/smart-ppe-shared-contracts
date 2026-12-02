@@ -5,7 +5,6 @@ import {
   PPE_DETECTION_CLASS,
   KAFKA_TOPICS,
 } from "../constants/kafka.constant";
-import { CAMERA_STATUS } from "../constants/camera.constant";
 
 /**
  * Zod Schema cho tọa độ Bounding Box (chuẩn hóa tỷ lệ [0, 1] hoặc pixel)
@@ -155,53 +154,6 @@ export const ppeIncidentResolvedKafkaEventSchema = z.object({
   timestamp: z.number().int().positive(),
   producer: z.string().min(1).max(64).default("ppe-incident-service"),
   payload: ppeIncidentResolvedPayloadSchema,
-});
-
-/**
- * ── 3. Schema sự kiện: ppe.camera.status_changed ──────────────────────────────
- * Được phát ra khi Camera Service hoặc Watchdog phát hiện camera online/offline.
- */
-export const ppeCameraStatusChangedPayloadSchema = z.object({
-  cameraId: z.string().uuid(),
-  cameraCode: z.string().min(1),
-  siteId: z.string().uuid(),
-  previousStatus: z.nativeEnum(CAMERA_STATUS),
-  currentStatus: z.nativeEnum(CAMERA_STATUS),
-  reason: z.string().optional(),
-  timestamp: z.string().datetime(),
-});
-
-export const ppeCameraStatusChangedKafkaEventSchema = z.object({
-  eventId: z.string().uuid(),
-  topic: z.literal(KAFKA_TOPICS.PPE_CAMERA_STATUS_CHANGED),
-  traceId: z.string().min(1).max(128),
-  timestamp: z.number().int().positive(),
-  producer: z.string().min(1).max(64).default("ppe-camera-service"),
-  payload: ppeCameraStatusChangedPayloadSchema,
-});
-
-/**
- * ── 4. Schema sự kiện: ppe.site.alert_triggered ───────────────────────────────
- * Được phát ra khi số lượng vi phạm tại một công trường vượt ngưỡng an toàn.
- */
-export const ppeSiteAlertTriggeredPayloadSchema = z.object({
-  siteId: z.string().uuid(),
-  siteCode: z.string().min(1),
-  siteName: z.string().min(1),
-  alertLevel: z.enum(["WARNING", "CRITICAL"]),
-  activeViolationsCount: z.number().int().positive(),
-  thresholdLimit: z.number().int().positive(),
-  message: z.string().min(1),
-  timestamp: z.string().datetime(),
-});
-
-export const ppeSiteAlertTriggeredKafkaEventSchema = z.object({
-  eventId: z.string().uuid(),
-  topic: z.literal(KAFKA_TOPICS.PPE_SITE_ALERT_TRIGGERED),
-  traceId: z.string().min(1).max(128),
-  timestamp: z.number().int().positive(),
-  producer: z.string().min(1).max(64).default("ppe-monitoring-service"),
-  payload: ppeSiteAlertTriggeredPayloadSchema,
 });
 
 /**

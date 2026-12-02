@@ -20,18 +20,9 @@ export const KAFKA_TOPICS = {
   // Sự kiện xử lý và đóng sự cố vi phạm
   PPE_INCIDENT_RESOLVED: "ppe.incident.resolved",
 
-  // Sự kiện thay đổi trạng thái camera (Online / Offline / Degraded)
-  PPE_CAMERA_STATUS_CHANGED: "ppe.camera.status_changed",
-
   // Sự kiện đồng bộ xóa công trường / khu vực
   PPE_SITE_DELETED: "ppe.site.deleted",
   PPE_ZONE_DELETED: "ppe.zone.deleted",
-
-  // Sự kiện cảnh báo vượt ngưỡng an toàn tại công trường
-  PPE_SITE_ALERT_TRIGGERED: "ppe.site.alert_triggered",
-
-  // Topic thông báo thời gian thực (Push / Email / Webhook)
-  NOTIFICATION_DISPATCH: "notification.dispatch",
 
   // Dead Letter Queue cho các tin nhắn lỗi / poison pills
   PPE_DEAD_LETTER_QUEUE: "ppe.dead-letter-queue",

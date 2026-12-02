@@ -18,12 +18,15 @@ import {
   GATEWAY_HEADERS,
   MEDIA_LIMITS,
   CAMERA_STATUS,
+  BROKER_TOPICS,
   KAFKA_TOPICS,
   KAFKA_CONSUMER_GROUPS,
   EVENT_BUS_CONSTANTS,
   PERMISSIONS,
-  ppeCameraStatusChangedPayloadSchema,
-  ppeSiteAlertTriggeredPayloadSchema,
+  DEFAULT_CAMERA_CONFIG,
+  DEFAULT_SAFETY_CONFIG,
+  DEFAULT_SYSTEM_CONFIGS,
+  ppeViolationDetectedPayloadSchema,
 } from "../dist/index.js";
 
 describe("@smart-ppe/common Shared Contracts Test Suite", () => {
@@ -184,7 +187,7 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
   });
 
   describe("Synced constants and Kafka schemas", () => {
-    it("exports full CAMERA_STATUS (including DEGRADED), 9 Kafka topics, IDENTITY_QUEUE_NAME, and full PERMISSIONS", () => {
+    it("exports active Kafka topics and rejects unused legacy Kafka topic constants", () => {
       assert.equal(CAMERA_STATUS.DEGRADED, "DEGRADED");
       assert.equal(EVENT_BUS_CONSTANTS.IDENTITY_QUEUE_NAME, "events-identity-queue");
       assert.equal(KAFKA_CONSUMER_GROUPS.CAMERA_SERVICE, "ppe-camera-consumer-group");
@@ -195,15 +198,23 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
       assert.equal(PERMISSIONS.PPE_BROKER_PUBLISH, "PPE_BROKER_PUBLISH");
       assert.equal(PERMISSIONS.PPE_RELIABILITY_MANAGE, "PPE_RELIABILITY_MANAGE");
 
-      const parsed = ppeCameraStatusChangedPayloadSchema.safeParse({
-        cameraId: "01931580-0000-7000-8000-000000000001",
-        cameraCode: "CAM-01",
-        siteId: "01931580-0000-7000-8000-000000000002",
-        previousStatus: CAMERA_STATUS.CONNECTING,
-        currentStatus: CAMERA_STATUS.DEGRADED,
-        timestamp: new Date().toISOString(),
-      });
-      assert.equal(parsed.success, true);
+      assert.equal("NOTIFICATION_DISPATCH" in KAFKA_TOPICS, false);
+      assert.equal("PPE_CAMERA_STATUS_CHANGED" in KAFKA_TOPICS, false);
+      assert.equal("PPE_SITE_ALERT_TRIGGERED" in KAFKA_TOPICS, false);
+      assert.equal("PPE_CAMERA_STATUS_CHANGED" in BROKER_TOPICS, false);
+      assert.equal("PPE_SITE_ALERT_TRIGGERED" in BROKER_TOPICS, false);
+    });
+
+    it("deduplicates DEFAULT_CAMERA_CONFIG/DEFAULT_SAFETY_CONFIG and removes template placeholders", () => {
+      assert.equal("CAPTURE_FPS" in DEFAULT_CAMERA_CONFIG, false);
+      assert.equal("CONFIDENCE_THRESHOLD" in DEFAULT_SAFETY_CONFIG, false);
+      assert.equal(DEFAULT_CAMERA_CONFIG.captureFps, 10);
+      assert.equal(DEFAULT_SAFETY_CONFIG.confidenceThreshold, 0.8);
+
+      const serialized = JSON.stringify(DEFAULT_SYSTEM_CONFIGS);
+      assert.equal(serialized.includes("Backend Template Platform"), false);
+      assert.equal(serialized.includes("support@example.com"), false);
+      assert.equal(serialized.includes("Smart PPE Monitoring"), true);
     });
   });
 
@@ -242,27 +253,13 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
       assert.equal(MEDIA_LIMITS.MAX_FILE_SIZE_BYTES, 100 * 1024 * 1024);
       assert.equal(MEDIA_LIMITS.MAX_IMAGE_FILE_SIZE_BYTES, 15 * 1024 * 1024);
 
-      const emptyCamCode = ppeCameraStatusChangedPayloadSchema.safeParse({
-        cameraId: "01931580-0000-7000-8000-000000000001",
+      const emptyCamCode = ppeViolationDetectedPayloadSchema.safeParse({
         cameraCode: "",
-        siteId: "01931580-0000-7000-8000-000000000002",
-        previousStatus: CAMERA_STATUS.CONNECTING,
-        currentStatus: CAMERA_STATUS.DEGRADED,
         timestamp: new Date().toISOString(),
+        evidence: { snapshotUrl: "https://cdn.example.com/snap.jpg" },
+        violations: [{ violationType: "NO_HELMET", severity: "HIGH", confidence: 0.9 }],
       });
       assert.equal(emptyCamCode.success, false);
-
-      const emptySiteCode = ppeSiteAlertTriggeredPayloadSchema.safeParse({
-        siteId: "01931580-0000-7000-8000-000000000002",
-        siteCode: "",
-        siteName: "",
-        alertLevel: "WARNING",
-        activeViolationsCount: 1,
-        thresholdLimit: 1,
-        message: "Alert",
-        timestamp: new Date().toISOString(),
-      });
-      assert.equal(emptySiteCode.success, false);
     });
   });
 });

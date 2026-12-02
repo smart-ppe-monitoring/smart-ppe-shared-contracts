@@ -36,11 +36,6 @@ export const STREAM_STATUS = {
 export type StreamStatus = (typeof STREAM_STATUS)[keyof typeof STREAM_STATUS];
 
 export const DEFAULT_CAMERA_CONFIG = {
-  CAPTURE_FPS: 10,
-  RESOLUTION: "1920x1080",
-  ENABLED: true,
-  PROCESSING_ENABLED: true,
-
   captureFps: 10,
   resolution: "1920x1080",
   enabled: true,
