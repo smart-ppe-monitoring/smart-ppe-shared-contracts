@@ -19,6 +19,17 @@ export function normalizeIp(ip: string): string {
     trimmed = trimmed.slice(1, -1);
   }
 
+  // Chuẩn hóa canonical IPv6 RFC 5952 trước (VD: "0:0:0:0:0:0:0:1" -> "::1",
+  // "0:0:0:0:0:ffff:7f00:1" -> "::ffff:7f00:1", "0:0:0:0:0:ffff:127.0.0.1" -> "::ffff:7f00:1")
+  if (net.isIPv6(trimmed)) {
+    try {
+      const u = new URL(`http://[${trimmed}]`);
+      trimmed = u.hostname.slice(1, -1);
+    } catch {
+      // Giữ nguyên nếu URL parser không phân tích được
+    }
+  }
+
   // IPv4-mapped IPv6 (::ffff:127.0.0.1 hoặc ::ffff:7f00:1)
   if (trimmed.startsWith("::ffff:")) {
     const mapped = trimmed.slice(7);
@@ -30,16 +41,6 @@ export function normalizeIp(ip: string): string {
       const high = parseInt(parts[0], 16);
       const low = parseInt(parts[1], 16);
       return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
-    }
-  }
-
-  // Chuẩn hóa canonical IPv6 RFC 5952 (VD: "0:0:0:0:0:0:0:1" -> "::1")
-  if (net.isIPv6(trimmed)) {
-    try {
-      const u = new URL(`http://[${trimmed}]`);
-      return u.hostname.slice(1, -1);
-    } catch {
-      return trimmed;
     }
   }
 

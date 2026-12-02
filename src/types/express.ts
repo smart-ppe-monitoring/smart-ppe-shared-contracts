@@ -9,6 +9,9 @@ declare global {
         email: string;
         role: string;
         roleId?: string;
+        siteId?: string | null;
+        siteIds?: string[];
+        mustChangePassword?: boolean;
         permissions?: string[];
       };
       apiKey?: {

@@ -41,12 +41,24 @@ export const standardIdParamSchema = createUuidParamSchema(
  * Giới hạn page tối đa 1,000,000 để chống tràn số nguyên PostgreSQL 22003 (SEC-10)
  * Giới hạn độ dài search (255) và sortBy (64) chống cạn kiệt tài nguyên / DoS (SEC-24)
  */
+const emptyStringToUndefined = (val: unknown) =>
+  val === "" || val === null ? undefined : val;
+
 export const paginationQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).max(1000000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+  page: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(1).max(1000000).default(1),
+  ),
+  limit: z.preprocess(
+    emptyStringToUndefined,
+    z.coerce.number().int().min(1).max(100).default(20),
+  ),
   search: z.string().trim().max(255).optional(),
   sortBy: z.string().trim().max(64).optional(),
-  order: z.enum(["asc", "desc"]).default("desc"),
+  order: z.preprocess(
+    emptyStringToUndefined,
+    z.enum(["asc", "desc"]).default("desc"),
+  ),
 });
 
 /**

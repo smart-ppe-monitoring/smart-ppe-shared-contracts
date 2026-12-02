@@ -41,7 +41,8 @@ export const MEDIA_LIMITS = {
   DEFAULT_THUMBNAIL_HEIGHT: 300,
   MIN_DIMENSION: 16,
   MAX_DIMENSION: 4096,
-  MAX_FILE_SIZE_BYTES: 15 * 1024 * 1024, // 15MB
+  MAX_FILE_SIZE_BYTES: 100 * 1024 * 1024, // 100MB (aligned with storage.max_file_size_mb)
+  MAX_IMAGE_FILE_SIZE_BYTES: 15 * 1024 * 1024, // 15MB max image buffer for Sharp processing
   UNCONFIRMED_CLEANUP_HOURS: 24,
   SOFT_DELETED_RETENTION_DAYS: 30,
 } as const;

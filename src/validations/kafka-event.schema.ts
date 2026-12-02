@@ -163,7 +163,7 @@ export const ppeIncidentResolvedKafkaEventSchema = z.object({
  */
 export const ppeCameraStatusChangedPayloadSchema = z.object({
   cameraId: z.string().uuid(),
-  cameraCode: z.string(),
+  cameraCode: z.string().min(1),
   siteId: z.string().uuid(),
   previousStatus: z.nativeEnum(CAMERA_STATUS),
   currentStatus: z.nativeEnum(CAMERA_STATUS),
@@ -186,8 +186,8 @@ export const ppeCameraStatusChangedKafkaEventSchema = z.object({
  */
 export const ppeSiteAlertTriggeredPayloadSchema = z.object({
   siteId: z.string().uuid(),
-  siteCode: z.string(),
-  siteName: z.string(),
+  siteCode: z.string().min(1),
+  siteName: z.string().min(1),
   alertLevel: z.enum(["WARNING", "CRITICAL"]),
   activeViolationsCount: z.number().int().positive(),
   thresholdLimit: z.number().int().positive(),

@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
 import {
@@ -10,12 +12,18 @@ import {
   resolveSafeRedirectChain,
   createJwksKeyResolver,
   validateSatelliteAccessTokenClaims,
+  normalizeIp,
+  paginationQuerySchema,
+  GATEWAY_ROUTES,
+  GATEWAY_HEADERS,
+  MEDIA_LIMITS,
   CAMERA_STATUS,
   KAFKA_TOPICS,
   KAFKA_CONSUMER_GROUPS,
   EVENT_BUS_CONSTANTS,
   PERMISSIONS,
   ppeCameraStatusChangedPayloadSchema,
+  ppeSiteAlertTriggeredPayloadSchema,
 } from "../dist/index.js";
 
 describe("@smart-ppe/common Shared Contracts Test Suite", () => {
@@ -196,6 +204,65 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
         timestamp: new Date().toISOString(),
       });
       assert.equal(parsed.success, true);
+    });
+  });
+
+  describe("GRP-P2-03 Shared Contracts Hardening", () => {
+    it("emits dist/types/express.d.ts alongside ApiResponse<T> types", () => {
+      const distExpressDts = path.resolve(process.cwd(), "dist/types/express.d.ts");
+      const distApiRespDts = path.resolve(process.cwd(), "dist/types/api-response.type.d.ts");
+      assert.equal(fs.existsSync(distExpressDts), true);
+      assert.equal(fs.existsSync(distApiRespDts), true);
+    });
+
+    it("normalizes expanded IPv4-mapped IPv6 addresses to IPv4", () => {
+      assert.equal(normalizeIp("0:0:0:0:0:ffff:7f00:1"), "127.0.0.1");
+      assert.equal(normalizeIp("0000:0000:0000:0000:0000:ffff:127.0.0.1"), "127.0.0.1");
+      assert.equal(normalizeIp("::ffff:7f00:1"), "127.0.0.1");
+      assert.equal(normalizeIp("::ffff:127.0.0.1"), "127.0.0.1");
+      assert.equal(normalizeIp("0:0:0:0:0:0:0:1"), "::1");
+    });
+
+    it("handles empty ?page=&limit=&order= query params in paginationQuerySchema", () => {
+      const parsed = paginationQuerySchema.parse({
+        page: "",
+        limit: "",
+        order: "",
+      });
+      assert.equal(parsed.page, 1);
+      assert.equal(parsed.limit, 20);
+      assert.equal(parsed.order, "desc");
+    });
+
+    it("exports PPE GATEWAY_ROUTES, INTERNAL_SERVICE_TOKEN, aligns media limits, and rejects empty kafka codes", () => {
+      assert.equal(GATEWAY_HEADERS.INTERNAL_SERVICE_TOKEN, "x-internal-service-token");
+      assert.equal(GATEWAY_ROUTES.SITES, "/api/v1/sites");
+      assert.equal(GATEWAY_ROUTES.INCIDENTS, "/api/v1/incidents");
+      assert.equal(GATEWAY_ROUTES.AI_LIVE, "/api/live");
+      assert.equal(MEDIA_LIMITS.MAX_FILE_SIZE_BYTES, 100 * 1024 * 1024);
+      assert.equal(MEDIA_LIMITS.MAX_IMAGE_FILE_SIZE_BYTES, 15 * 1024 * 1024);
+
+      const emptyCamCode = ppeCameraStatusChangedPayloadSchema.safeParse({
+        cameraId: "01931580-0000-7000-8000-000000000001",
+        cameraCode: "",
+        siteId: "01931580-0000-7000-8000-000000000002",
+        previousStatus: CAMERA_STATUS.CONNECTING,
+        currentStatus: CAMERA_STATUS.DEGRADED,
+        timestamp: new Date().toISOString(),
+      });
+      assert.equal(emptyCamCode.success, false);
+
+      const emptySiteCode = ppeSiteAlertTriggeredPayloadSchema.safeParse({
+        siteId: "01931580-0000-7000-8000-000000000002",
+        siteCode: "",
+        siteName: "",
+        alertLevel: "WARNING",
+        activeViolationsCount: 1,
+        thresholdLimit: 1,
+        message: "Alert",
+        timestamp: new Date().toISOString(),
+      });
+      assert.equal(emptySiteCode.success, false);
     });
   });
 });
