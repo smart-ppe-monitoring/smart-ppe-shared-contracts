@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import {
   isPrivateOrReservedIp,
   isPrivateOrReservedHost,
@@ -11,6 +12,7 @@ import {
   resolveAndValidateDns,
   resolveSafeRedirectChain,
   createJwksKeyResolver,
+  defaultJwksResolver,
   validateSatelliteAccessTokenClaims,
   normalizeIp,
   paginationQuerySchema,
@@ -260,6 +262,121 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
         violations: [{ violationType: "NO_HELMET", severity: "HIGH", confidence: 0.9 }],
       });
       assert.equal(emptyCamCode.success, false);
+    });
+  });
+
+  describe("Issue #4: JWKS cooldown/negativeCache hardening, localhost redirect & common sync", () => {
+    it("enforces refreshCooldownMs on unknown kid / forceRefresh storms and supports 3-arg & defaultJwksResolver", async () => {
+      const { publicKey } = crypto.generateKeyPairSync("rsa", {
+        modulusLength: 2048,
+        publicKeyEncoding: { type: "spki", format: "pem" },
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+      });
+      const jwk = crypto.createPublicKey(publicKey).export({ format: "jwk" });
+      jwk.kid = "k1";
+      jwk.use = "sig";
+      jwk.alg = "RS256";
+
+      let requestCount = 0;
+      const server = http.createServer((_req, res) => {
+        requestCount++;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ keys: [jwk] }));
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address();
+      const jwksUri = `http://127.0.0.1:${port}/.well-known/jwks.json`;
+
+      try {
+        const resolver = createJwksKeyResolver({
+          jwksUri,
+          refreshCooldownMs: 10_000,
+          negativeCacheTtlMs: 30_000,
+        });
+
+        const pem1 = await resolver.resolveKey("k1");
+        assert.match(pem1, /BEGIN PUBLIC KEY/);
+        assert.equal(requestCount, 1);
+
+        // Simulated forged-JWT flood with random unseen kids (normal, forceRefresh option, and satellite 3-arg overload)
+        for (let i = 0; i < 25; i++) {
+          await assert.rejects(() => resolver.resolveKey(`forged-kid-${i}`));
+          await assert.rejects(() =>
+            resolver.resolveKey(`forged-force-${i}`, { forceRefresh: true }),
+          );
+          await assert.rejects(() =>
+            resolver.resolveKey(jwksUri, `forged-pos-${i}`, true),
+          );
+        }
+
+        // Cooldown must prevent ANY additional outbound HTTP JWKS fetches during cooldown window
+        assert.equal(requestCount, 1);
+
+        // Bound negativeCache size to MAX_NEGATIVE_CACHE_ENTRIES (200)
+        for (let i = 0; i < 250; i++) {
+          await assert.rejects(() => resolver.resolveKey(`flood-neg-${i}`));
+        }
+        assert.equal(requestCount, 1);
+        assert.ok(
+          resolver.getCacheStats().negativeCacheSize <= 200,
+          `Expected negativeCacheSize <= 200, got ${resolver.getCacheStats().negativeCacheSize}`,
+        );
+
+        // Exported defaultJwksResolver supports satellite 3-arg calling convention
+        defaultJwksResolver.clearCache();
+        const satPem = await defaultJwksResolver.resolveKey(jwksUri, "k1");
+        assert.equal(satPem, pem1);
+        assert.equal(requestCount, 2);
+        defaultJwksResolver.clearCache();
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
+    it("resolves localhost numerically in resolveSafeRedirectChain with allowPrivate: true (real socket)", async () => {
+      const server = http.createServer((req, res) => {
+        if (req.url === "/start") {
+          const addr = server.address();
+          res.writeHead(302, {
+            Location: `http://localhost:${addr.port}/final`,
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("ok");
+      });
+      await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address();
+
+      try {
+        const res = await resolveSafeRedirectChain(
+          `http://localhost:${port}/start`,
+          { allowPrivate: true },
+        );
+        assert.equal(res.isValid, true, res.reason);
+        assert.equal(res.redirectCount, 1);
+        assert.equal(res.finalUrl, `http://localhost:${port}/final`);
+        assert.ok(
+          res.ips.some((ip) => ip === "127.0.0.1" || ip === "::1"),
+          `Expected numeric loopback IP in ${JSON.stringify(res.ips)}`,
+        );
+        assert.equal(res.ips.includes("localhost"), false);
+
+        // Fail-closed by default when allowPrivate is not set
+        const blocked = await resolveSafeRedirectChain(
+          `http://localhost:${port}/start`,
+        );
+        assert.equal(blocked.isValid, false);
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
+    it("passes scripts/sync-common.mjs --check across satellite services", () => {
+      const syncScript = path.resolve(process.cwd(), "scripts/sync-common.mjs");
+      assert.equal(fs.existsSync(syncScript), true);
+      execFileSync(process.execPath, [syncScript, "--check"], { stdio: "pipe" });
     });
   });
 });

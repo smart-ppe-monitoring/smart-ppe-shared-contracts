@@ -29,6 +29,13 @@ const DEFAULT_NEGATIVE_TTL_MS = 30_000;
 const DEFAULT_REFRESH_COOLDOWN_MS = 10_000;
 const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_CACHE_ENTRIES = 100;
+const MAX_NEGATIVE_CACHE_ENTRIES = 200;
+
+export interface JwksResolveOverrideOptions {
+  jwksUri?: string;
+  staticPublicKey?: string;
+  forceRefresh?: boolean;
+}
 
 export function jwkToPem(jwk: JwkKeyEntry): string {
   const keyObj = crypto.createPublicKey({
@@ -42,6 +49,7 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
   const keyCache = new Map<string, CachedPemEntry>();
   const negativeCache = new Map<string, number>();
   let lastFetchTime = 0;
+  let lastFetchedUri = "";
   let inflightPromise: Promise<void> | null = null;
 
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
@@ -57,8 +65,22 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
     }
     if (keyCache.size >= MAX_CACHE_ENTRIES) {
       const oldest = keyCache.keys().next().value;
-      if (oldest) keyCache.delete(oldest);
+      if (oldest !== undefined) keyCache.delete(oldest);
     }
+  }
+
+  function setNegativeCache(kid: string): void {
+    if (negativeCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+      const now = Date.now();
+      for (const [k, exp] of negativeCache.entries()) {
+        if (exp <= now) negativeCache.delete(k);
+      }
+      if (negativeCache.size >= MAX_NEGATIVE_CACHE_ENTRIES) {
+        const oldest = negativeCache.keys().next().value;
+        if (oldest !== undefined) negativeCache.delete(oldest);
+      }
+    }
+    negativeCache.set(kid, Date.now() + negativeTtlMs);
   }
 
   async function fetchAllKeys(uri: string): Promise<void> {
@@ -66,6 +88,7 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
 
     inflightPromise = (async () => {
       lastFetchTime = Date.now();
+      lastFetchedUri = uri;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -104,11 +127,39 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
 
   async function resolveKey(
     kid?: string,
-    overrideOpts?: { jwksUri?: string; staticPublicKey?: string; forceRefresh?: boolean },
+    overrideOpts?: JwksResolveOverrideOptions,
+  ): Promise<string>;
+  async function resolveKey(
+    jwksUri: string,
+    kid?: string,
+    forceRefresh?: boolean,
+  ): Promise<string>;
+  async function resolveKey(
+    arg1?: string,
+    arg2?: JwksResolveOverrideOptions | string,
+    arg3?: boolean,
   ): Promise<string> {
-    const jwksUri = overrideOpts?.jwksUri ?? options.jwksUri ?? "";
+    const hasOptsObject =
+      arg2 !== null && typeof arg2 === "object";
+    const isPositionalUriCall =
+      typeof arg2 === "string" ||
+      typeof arg3 === "boolean" ||
+      (!hasOptsObject && typeof arg1 === "string" && /^https?:\/\//i.test(arg1));
+
+    const kid = isPositionalUriCall
+      ? typeof arg2 === "string"
+        ? arg2
+        : undefined
+      : arg1;
+    const overrideOpts = !isPositionalUriCall && hasOptsObject ? arg2 : undefined;
+
+    const jwksUri = isPositionalUriCall
+      ? arg1 || options.jwksUri || ""
+      : overrideOpts?.jwksUri ?? options.jwksUri ?? "";
     const staticPublicKey = overrideOpts?.staticPublicKey ?? options.staticPublicKey ?? "";
-    const forceRefresh = Boolean(overrideOpts?.forceRefresh);
+    const forceRefresh = isPositionalUriCall
+      ? Boolean(arg3)
+      : Boolean(overrideOpts?.forceRefresh);
 
     const cacheKey = kid || "__default__";
     const cached = keyCache.get(cacheKey);
@@ -127,19 +178,25 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
         throw new Error(`Key ID '${kid}' is temporarily negative-cached`);
       }
 
-      const cooldownActive = Date.now() - lastFetchTime < refreshCooldownMs;
+      const uriChanged = Boolean(lastFetchedUri && lastFetchedUri !== jwksUri);
+      const cooldownActive =
+        !uriChanged &&
+        lastFetchTime > 0 &&
+        Date.now() - lastFetchTime < refreshCooldownMs;
       if (forceRefresh && cooldownActive && cached) {
         return cached.pem;
       }
 
       try {
-        if (!cooldownActive || !cached || forceRefresh) {
+        const shouldFetch = !cooldownActive || lastFetchTime === 0;
+        if (shouldFetch) {
           await fetchAllKeys(jwksUri);
         }
         const updated = keyCache.get(cacheKey);
         if (updated) return updated.pem;
-        if (kid) {
-          negativeCache.set(kid, Date.now() + negativeTtlMs);
+        // Chỉ tombstone kid khi vừa fetch JWKS thật mà không thấy (tránh chặn khóa mới xoay trong cooldown)
+        if (kid && shouldFetch) {
+          setNegativeCache(kid);
         }
       } catch (err) {
         if (cached) return cached.pem;
@@ -159,11 +216,22 @@ export function createJwksKeyResolver(options: JwksResolverOptions = {}) {
     keyCache.clear();
     negativeCache.clear();
     lastFetchTime = 0;
+    lastFetchedUri = "";
     inflightPromise = null;
   }
 
-  return { resolveKey, clearCache };
+  function getCacheStats() {
+    return {
+      keyCacheSize: keyCache.size,
+      negativeCacheSize: negativeCache.size,
+      lastFetchTime,
+    };
+  }
+
+  return { resolveKey, clearCache, getCacheStats };
 }
+
+export const defaultJwksResolver = createJwksKeyResolver();
 
 export interface AccessTokenClaimCheckOptions {
   isStreamPath?: boolean;

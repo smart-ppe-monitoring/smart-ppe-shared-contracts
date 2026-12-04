@@ -1,6 +1,7 @@
 import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
+import net from "node:net";
 
 /**
  * URL & SSRF Helper
@@ -303,17 +304,20 @@ export async function resolveAndValidateDns(
   options: DnsValidationOptions = {},
 ): Promise<DnsValidationResult> {
   const allowPrivate = options.allowPrivate ?? false;
+  const cleanHost = hostname.trim().replace(/^\[|\]$/g, "");
 
   // 1. Nếu hostname là cú pháp IP thô hoặc localhost
   if (isPrivateOrReservedHost(hostname)) {
-    if (allowPrivate) {
-      return { isValid: true, ips: [hostname] };
+    if (!allowPrivate) {
+      return {
+        isValid: false,
+        ips: [hostname],
+        reason: `Hostname '${hostname}' is a private, loopback, or reserved address`,
+      };
     }
-    return {
-      isValid: false,
-      ips: [hostname],
-      reason: `Hostname '${hostname}' is a private, loopback, or reserved address`,
-    };
+    if (net.isIP(cleanHost) !== 0) {
+      return { isValid: true, ips: [cleanHost] };
+    }
   }
 
   // 2. Thực hiện DNS resolution lấy tất cả A và AAAA records
@@ -489,7 +493,22 @@ export async function resolveSafeRedirectChain(
         const loc = res.headers["location"] || res.headers["Location"];
         locationHeader = Array.isArray(loc) ? loc[0] : loc;
       } else {
-        const pinnedIp = dnsResult.ips[0].replace(/^\[|\]$/g, "");
+        const pinnedAddresses = dnsResult.ips
+          .map((ip) => ip.trim().replace(/^\[|\]$/g, ""))
+          .map((ip) => ({ address: ip, family: net.isIP(ip) }))
+          .filter(
+            (entry): entry is { address: string; family: 4 | 6 } =>
+              entry.family === 4 || entry.family === 6,
+          );
+
+        if (pinnedAddresses.length === 0) {
+          throw new Error(
+            `No valid numeric IP resolved for '${parsed.hostname}'`,
+          );
+        }
+        // Prefer IPv4 first on dual-stack localhost while retaining IPv6 for autoSelectFamily fallback
+        pinnedAddresses.sort((a, b) => a.family - b.family);
+
         const client = parsed.protocol === "https:" ? https : http;
 
         const { status: fetchedStatus, location: fetchedLocation } =
@@ -499,13 +518,26 @@ export async function resolveSafeRedirectChain(
                 currentUrl,
                 {
                   method: "HEAD",
-                  lookup: (_hostname, lookupOpts, cb) => {
-                    const family = pinnedIp.includes(":") ? 6 : 4;
-                    if (lookupOpts && (lookupOpts as any).all) {
-                      cb(null, [{ address: pinnedIp, family } as any]);
-                    } else {
-                      cb(null, pinnedIp, family);
+                  ...(pinnedAddresses.length > 1
+                    ? ({ autoSelectFamily: true } as Record<string, unknown>)
+                    : {}),
+                  lookup: (_hostname, lookupOpts: any, cb?: any) => {
+                    const callback =
+                      typeof lookupOpts === "function" ? lookupOpts : cb;
+                    if (!callback) return;
+                    if (lookupOpts && typeof lookupOpts === "object" && lookupOpts.all) {
+                      callback(null, pinnedAddresses);
+                      return;
                     }
+                    const reqFamily =
+                      lookupOpts && typeof lookupOpts === "object"
+                        ? lookupOpts.family
+                        : 0;
+                    const chosen =
+                      (reqFamily === 4 || reqFamily === 6
+                        ? pinnedAddresses.find((entry) => entry.family === reqFamily)
+                        : undefined) ?? pinnedAddresses[0];
+                    callback(null, chosen.address, chosen.family);
                   },
                 },
                 (res) => {
