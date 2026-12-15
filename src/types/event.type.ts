@@ -97,12 +97,36 @@ export interface PPEIncidentAssignedPayload {
   assignedBy?: string;
 }
 
+export interface NotificationDispatchRequestedPayload {
+  userId?: string;
+  userIds?: string[];
+  type: string;
+  title: string;
+  content: string;
+  severity?: string;
+  incidentId?: string;
+  channels?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface AuditActionCreatedPayload {
+  userId: string;
+  action: string;
+  targetType: string;
+  targetId?: string | null;
+  details?: Record<string, unknown>;
+  ipAddress?: string;
+  userAgent?: string;
+  timestamp?: string;
+}
+
 export interface EventPayloadMap {
   "auth.user_registered": UserRegisteredPayload;
   "auth.verification_requested": VerificationRequestedPayload;
   "auth.password_reset_requested": PasswordResetRequestedPayload;
   "auth.new_device_detected": NewDeviceDetectedPayload;
   "auth.deactivation_requested": DeactivationRequestedPayload;
+  "notification.dispatch_requested": NotificationDispatchRequestedPayload;
   "user.soft_deleted": UserSoftDeletedPayload;
   "file.uploaded_unconfirmed": FileUploadedUnconfirmedPayload;
   "ppe.violation.detected": PPEViolationDetectedPayload;
@@ -111,6 +135,7 @@ export interface EventPayloadMap {
   "ppe.incident.resolved": PPEIncidentResolvedPayload;
   "ppe.camera.status_changed": PPECameraStatusChangedPayload;
   "ppe.site.alert_triggered": PPESiteAlertTriggeredPayload;
+  "audit.action.created": AuditActionCreatedPayload;
 }
 
 export interface EventEnvelope<T = unknown> {

@@ -7,6 +7,9 @@ export const NOTIFICATION_TYPE = {
   PPE_VIOLATION: "PPE_VIOLATION",
 } as const;
 
+/** UUID định danh đặc biệt đại diện cho thông báo toàn hệ thống (Broadcast Notification) */
+export const SYSTEM_BROADCAST_USER_ID = "00000000-0000-0000-0000-000000000000";
+
 export type NotificationType = keyof typeof NOTIFICATION_TYPE;
 
 export const NOTIFICATION_PRIORITY = {
@@ -44,7 +47,21 @@ export const NOTIFICATION_CHANNEL = {
   WEBHOOK: "WEBHOOK",
 } as const;
 
+export const ALL_NOTIFICATION_CHANNELS = [
+  NOTIFICATION_CHANNEL.IN_APP,
+  NOTIFICATION_CHANNEL.WEB,
+  NOTIFICATION_CHANNEL.EMAIL,
+  NOTIFICATION_CHANNEL.ZALO_BOT,
+  NOTIFICATION_CHANNEL.WEBHOOK,
+] as const;
+
 export type NotificationChannel = keyof typeof NOTIFICATION_CHANNEL;
+
+/** Các kênh hiển thị trực tiếp trong hộp thư web (Inbox & Unread Count mặc định) */
+export const INBOX_NOTIFICATION_CHANNELS = [
+  NOTIFICATION_CHANNEL.IN_APP,
+  NOTIFICATION_CHANNEL.WEB,
+] as const;
 
 export const NOTIFICATION_STATUS = {
   PENDING: "PENDING",
@@ -115,6 +132,16 @@ export const DEFAULT_EMAIL_SUBJECTS: Record<string, string> = {
   CUSTOM: "Thông báo từ hệ thống",
 };
 
+/** Các kênh thông báo cá nhân có triển khai thực tế và hỗ trợ cấu hình tại /preferences */
+export const SUPPORTED_PREFERENCE_CHANNELS = [
+  NOTIFICATION_CHANNEL.IN_APP,
+  NOTIFICATION_CHANNEL.EMAIL,
+  NOTIFICATION_CHANNEL.ZALO_BOT,
+] as const;
+
+export type SupportedPreferenceChannel =
+  (typeof SUPPORTED_PREFERENCE_CHANNELS)[number];
+
 export const DEFAULT_PREFERENCES = [
   {
     channel: NOTIFICATION_CHANNEL.IN_APP,
@@ -132,4 +159,38 @@ export const DEFAULT_PREFERENCES = [
     severityThreshold: NOTIFICATION_SEVERITY.HIGH,
   },
 ] as const;
+
+export const ZALO_CHAT_TYPE = {
+  PRIVATE: "PRIVATE",
+  GROUP: "GROUP",
+} as const;
+
+export type ZaloChatType = keyof typeof ZALO_CHAT_TYPE;
+
+export const ZALO_BOT_MODE = {
+  DISABLED: "disabled",
+  POLLING: "polling",
+  WEBHOOK: "webhook",
+} as const;
+
+export type ZaloBotMode = (typeof ZALO_BOT_MODE)[keyof typeof ZALO_BOT_MODE];
+
+export const ZALO_BOT_EVENT = {
+  MESSAGE_TEXT: "message.text.received",
+  MESSAGE_IMAGE: "message.image.received",
+  MESSAGE_STICKER: "message.sticker.received",
+  MESSAGE_VOICE: "message.voice.received",
+  MESSAGE_UNSUPPORTED: "message.unsupported.received",
+} as const;
+
+export type ZaloBotEvent = (typeof ZALO_BOT_EVENT)[keyof typeof ZALO_BOT_EVENT];
+
+export const ZALO_LINK_TOKEN_TTL_MS = 10 * 60 * 1000;
+export const ZALO_MAX_TEXT_LENGTH = 2000;
+export const ZALO_WEBHOOK_SECRET_HEADER = "x-bot-api-secret-token";
+
+export const PPE_EVIDENCE_EMAIL_CID = {
+  SNAPSHOT: "ppe-evidence-snapshot",
+  REFERENCE: "ppe-evidence-reference",
+} as const;
 

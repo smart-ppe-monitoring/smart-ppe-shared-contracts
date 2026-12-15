@@ -11,6 +11,7 @@ export const EVENT_NAMES = {
   AUTH_PASSWORD_RESET_REQUESTED: "auth.password_reset_requested",
   AUTH_NEW_DEVICE_DETECTED: "auth.new_device_detected",
   AUTH_DEACTIVATION_REQUESTED: "auth.deactivation_requested",
+  NOTIFICATION_DISPATCH_REQUESTED: "notification.dispatch_requested",
   USER_SOFT_DELETED: "user.soft_deleted",
   FILE_UPLOADED_UNCONFIRMED: "file.uploaded_unconfirmed",
 
@@ -21,6 +22,9 @@ export const EVENT_NAMES = {
   PPE_INCIDENT_RESOLVED: "ppe.incident.resolved",
   PPE_CAMERA_STATUS_CHANGED: "ppe.camera.status_changed",
   PPE_SITE_ALERT_TRIGGERED: "ppe.site.alert_triggered",
+
+  // Audit Events
+  AUDIT_ACTION_CREATED: "audit.action.created",
 } as const;
 
 export type EventName = (typeof EVENT_NAMES)[keyof typeof EVENT_NAMES];
