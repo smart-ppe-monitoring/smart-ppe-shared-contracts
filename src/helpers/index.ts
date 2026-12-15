@@ -8,3 +8,4 @@ export * from "./template.helper";
 export * from "./slug.helper";
 export * from "./user-agent.helper";
 export * from "./jwks.helper";
+export * from "./maintenance-guard.helper";

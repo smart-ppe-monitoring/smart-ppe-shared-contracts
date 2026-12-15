@@ -29,6 +29,9 @@ import {
   DEFAULT_SAFETY_CONFIG,
   DEFAULT_SYSTEM_CONFIGS,
   ppeViolationDetectedPayloadSchema,
+  parseSharedMaintenancePayload,
+  evaluateMaintenanceRequest,
+  isMaintenanceIpInWhitelist,
 } from "../dist/index.js";
 
 describe("@smart-ppe/common Shared Contracts Test Suite", () => {
@@ -371,6 +374,111 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }
+    });
+
+    it("evaluates READ_ONLY safe methods vs writes and dynamic bypass rules consistently", () => {
+      const readOnlyState = parseSharedMaintenancePayload(
+        JSON.stringify({
+          enabled: true,
+          status: "READ_ONLY",
+          bypassRoles: ["ADMIN", "SAFETY_MANAGER"],
+          bypassPermissions: ["MAINTENANCE_BYPASS"],
+          bypassIps: ["10.20.0.0/16", "::ffff:192.168.10.50"],
+        }),
+      );
+      assert.ok(readOnlyState);
+      assert.equal(readOnlyState.status, "READ_ONLY");
+
+      const officerGet = evaluateMaintenanceRequest(readOnlyState, {
+        method: "GET",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_OFFICER", permissions: [] },
+      });
+      assert.equal(officerGet.blocked, false);
+      assert.equal(officerGet.canBypass, false);
+      assert.equal(officerGet.reason, "READ_ONLY_SAFE_METHOD");
+
+      const officerHead = evaluateMaintenanceRequest(readOnlyState, {
+        method: "HEAD",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_OFFICER", permissions: [] },
+      });
+      assert.equal(officerHead.blocked, false);
+
+      const officerPost = evaluateMaintenanceRequest(readOnlyState, {
+        method: "POST",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_OFFICER", permissions: [] },
+      });
+      assert.equal(officerPost.blocked, true);
+      assert.equal(officerPost.canBypass, false);
+      assert.equal(officerPost.reason, "READ_ONLY_WRITE_BLOCKED");
+
+      const managerPost = evaluateMaintenanceRequest(readOnlyState, {
+        method: "POST",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_MANAGER", permissions: [] },
+      });
+      assert.equal(managerPost.blocked, false);
+      assert.equal(managerPost.canBypass, true);
+      assert.equal(managerPost.reason, "ROLE_BYPASS");
+
+      const cidrIpPost = evaluateMaintenanceRequest(readOnlyState, {
+        method: "DELETE",
+        clientIp: "::ffff:10.20.4.9",
+        user: null,
+      });
+      assert.equal(cidrIpPost.blocked, false);
+      assert.equal(cidrIpPost.canBypass, true);
+      assert.equal(cidrIpPost.reason, "IP_WHITELIST_BYPASS");
+
+      assert.equal(
+        isMaintenanceIpInWhitelist("192.168.10.50", ["::ffff:192.168.10.50"]),
+        true,
+      );
+
+      const fullMaintState = parseSharedMaintenancePayload({
+        enabled: true,
+        status: "MAINTENANCE",
+        bypassRoles: ["ADMIN"],
+        bypassPermissions: ["MAINTENANCE_BYPASS"],
+        bypassIps: [],
+      });
+      const officerMaintGet = evaluateMaintenanceRequest(fullMaintState, {
+        method: "GET",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_OFFICER", permissions: ["INCIDENT_READ"] },
+      });
+      assert.equal(officerMaintGet.blocked, true);
+      assert.equal(officerMaintGet.reason, "MAINTENANCE_BLOCKED");
+
+      // API keys cannot inherit role bypass and must hold bypass permission on BOTH user and apiKey
+      const adminApiKeyBlocked = evaluateMaintenanceRequest(fullMaintState, {
+        method: "GET",
+        clientIp: "203.0.113.5",
+        user: { role: "ADMIN", permissions: [] },
+        apiKey: { permissions: ["PPE_SITE_READ"] },
+      });
+      assert.equal(adminApiKeyBlocked.blocked, true);
+
+      const bypassApiKeyAllowed = evaluateMaintenanceRequest(fullMaintState, {
+        method: "POST",
+        clientIp: "203.0.113.5",
+        user: { role: "SAFETY_OFFICER", permissions: ["MAINTENANCE_BYPASS"] },
+        apiKey: { permissions: ["MAINTENANCE_BYPASS"] },
+      });
+      assert.equal(bypassApiKeyAllowed.blocked, false);
+      assert.equal(bypassApiKeyAllowed.reason, "PERMISSION_BYPASS");
+
+      // IPv6 CIDR matching
+      assert.equal(
+        isMaintenanceIpInWhitelist("2001:db8:abcd::42", ["2001:db8::/32"]),
+        true,
+      );
+      assert.equal(
+        isMaintenanceIpInWhitelist("2001:db9::1", ["2001:db8::/32"]),
+        false,
+      );
     });
 
     it("passes scripts/sync-common.mjs --check across satellite services", () => {

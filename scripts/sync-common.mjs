@@ -21,6 +21,10 @@ const SYNC_FILES = [
     source: "src/helpers/jwks.helper.ts",
     target: "src/common/helpers/jwks.helper.ts",
   },
+  {
+    source: "src/helpers/maintenance-guard.helper.ts",
+    target: "src/common/helpers/maintenance-guard.helper.ts",
+  },
 ];
 
 const argv = process.argv.slice(2);
