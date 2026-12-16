@@ -14,8 +14,17 @@ import {
   createJwksKeyResolver,
   defaultJwksResolver,
   validateSatelliteAccessTokenClaims,
+  isTokenRevoked,
+  registerRevocationRedisProvider,
   normalizeIp,
   paginationQuerySchema,
+  calculatePaginationSkip,
+  isUuid,
+  renderTemplateString,
+  sanitizeBasicHtml,
+  isSafeEvidenceUrl,
+  routeKeySchema,
+  EVENT_BUS_CONSTANTS,
   GATEWAY_ROUTES,
   GATEWAY_HEADERS,
   MEDIA_LIMITS,
@@ -23,7 +32,6 @@ import {
   BROKER_TOPICS,
   KAFKA_TOPICS,
   KAFKA_CONSUMER_GROUPS,
-  EVENT_BUS_CONSTANTS,
   PERMISSIONS,
   DEFAULT_CAMERA_CONFIG,
   DEFAULT_SAFETY_CONFIG,
@@ -255,8 +263,9 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
       assert.equal(GATEWAY_ROUTES.SITES, "/api/v1/sites");
       assert.equal(GATEWAY_ROUTES.INCIDENTS, "/api/v1/incidents");
       assert.equal(GATEWAY_ROUTES.AI_LIVE, "/api/live");
-      assert.equal(MEDIA_LIMITS.MAX_FILE_SIZE_BYTES, 100 * 1024 * 1024);
+      assert.equal(MEDIA_LIMITS.MAX_FILE_SIZE_BYTES, 15 * 1024 * 1024);
       assert.equal(MEDIA_LIMITS.MAX_IMAGE_FILE_SIZE_BYTES, 15 * 1024 * 1024);
+      assert.equal(MEDIA_LIMITS.MAX_PRESIGNED_UPLOAD_BYTES, 100 * 1024 * 1024);
 
       const emptyCamCode = ppeViolationDetectedPayloadSchema.safeParse({
         cameraCode: "",
@@ -485,6 +494,52 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
       const syncScript = path.resolve(process.cwd(), "scripts/sync-common.mjs");
       assert.equal(fs.existsSync(syncScript), true);
       execFileSync(process.execPath, [syncScript, "--check"], { stdio: "pipe" });
+    });
+  });
+
+  describe("Mục 10 Contract & Security Hardening", () => {
+    it("sanitizes slash-delimited handlers, style tags, unquoted/entity javascript URIs and prevents prototype leaks", () => {
+      assert.equal(
+        renderTemplateString("Hi {{constructor}} {{toString}} {{name}}", { name: "An" }),
+        "Hi   An",
+      );
+
+      const dirty =
+        '<style>body{display:none}</style><img/onerror=alert(1) src="x"><a href=javascript:alert(1)>x</a><a href="&#106;avascript:alert(2)">y</a>';
+      const cleaned = sanitizeBasicHtml(dirty);
+      assert.equal(/<style/i.test(cleaned), false);
+      assert.equal(/onerror/i.test(cleaned), false);
+      assert.equal(/javascript:/i.test(cleaned), false);
+    });
+
+    it("rejects 36-hyphen fake UUIDs, trailing-dot SSRF hosts, credentialed URLs and caps pagination", () => {
+      assert.equal(isUuid("------------------------------------"), false);
+      assert.equal(isUuid("01950000-0000-7000-8000-000000000001"), true);
+      assert.equal(isPrivateOrReservedHost("localhost."), true);
+      assert.equal(isPublicHttpUrl("https://user:pass@example.com/a"), false);
+      assert.equal(isSafeEvidenceUrl("/api/v1/evidences/12345678/download"), true);
+      assert.equal(isSafeEvidenceUrl("//evil.com/x"), false);
+
+      const capped = calculatePaginationSkip(999_999_999, 500);
+      assert.equal(capped.page, 1_000_000);
+      assert.equal(capped.limit, 100);
+      assert.equal(capped.skip, 999_999 * 100);
+      assert.equal(routeKeySchema.safeParse("app.__proto__").success, false);
+    });
+
+    it("checks Redis token revocation via explicit client and registered provider", async () => {
+      const mockRedis = {
+        mget: async () => [String(2000), null],
+      };
+      assert.equal(await isTokenRevoked({ userId: "u1", iat: 1999 }, mockRedis), true);
+      assert.equal(await isTokenRevoked({ userId: "u1", iat: 2000 }, mockRedis), false);
+
+      registerRevocationRedisProvider(() => mockRedis);
+      try {
+        assert.equal(await isTokenRevoked({ userId: "u1", iat: 1500 }), true);
+      } finally {
+        registerRevocationRedisProvider(null);
+      }
     });
   });
 });

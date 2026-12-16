@@ -100,17 +100,23 @@ export interface PPEIncidentAssignedPayload {
 export interface NotificationDispatchRequestedPayload {
   userId?: string;
   userIds?: string[];
-  type: string;
-  title: string;
-  content: string;
-  severity?: string;
-  incidentId?: string;
+  channel?: string;
   channels?: string[];
+  type?: string;
+  severity?: string;
+  title?: string;
+  content?: string;
+  toEmail?: string;
+  templateKey?: string;
+  templateData?: Record<string, unknown>;
+  subject?: string;
+  actionUrl?: string;
+  incidentId?: string;
   metadata?: Record<string, unknown>;
 }
 
 export interface AuditActionCreatedPayload {
-  userId: string;
+  userId?: string | null;
   action: string;
   targetType: string;
   targetId?: string | null;

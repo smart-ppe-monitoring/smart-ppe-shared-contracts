@@ -2,6 +2,8 @@ import dns from "node:dns";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
+import { AppError } from "../errors/app-error";
+import { ERROR_CODE } from "../errors/error-code";
 
 /**
  * URL & SSRF Helper
@@ -230,6 +232,81 @@ export interface IsPublicHttpUrlOptions {
   allowPrivate?: boolean;
 }
 
+export interface SafeEvidenceUrlOptions extends SafeRedirectOptions {
+  /** Endpoint MinIO nội bộ được cấu hình (vd: http://ppe-minio:9000 hoặc http://localhost:9000). */
+  minioEndpoint?: string;
+  /** Bucket chứa ảnh bằng chứng được phép truy cập (mặc định ppe-evidences). */
+  bucketName?: string;
+}
+
+const INTERNAL_EVIDENCE_DOWNLOAD_PATH_REGEX =
+  /^\/api\/v1\/(?:incidents\/evidences|evidences)\/([A-Za-z0-9_-]{8,128})\/download(?:-url)?$/;
+
+/**
+ * Kiểm tra đường dẫn tương đối tới API tải bằng chứng nội bộ của chính Gateway/Incident Service.
+ * Không chứa host, query string hay path traversal (`..`, `//`) nên hoàn toàn miễn nhiễm SSRF.
+ */
+export function isSafeInternalEvidencePath(urlString: string): boolean {
+  if (!urlString || typeof urlString !== "string") return false;
+  const trimmed = urlString.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return false;
+  if (trimmed.includes("..") || trimmed.includes("\\")) return false;
+  return INTERNAL_EVIDENCE_DOWNLOAD_PATH_REGEX.test(trimmed);
+}
+
+/**
+ * Trích xuất evidenceId từ đường dẫn tải bằng chứng nội bộ hợp lệ (`/api/v1/evidences/:id/download-url` hoặc `/download`).
+ */
+export function extractInternalEvidenceId(urlString: string): string | null {
+  if (!isSafeInternalEvidencePath(urlString)) return null;
+  const match = INTERNAL_EVIDENCE_DOWNLOAD_PATH_REGEX.exec(urlString.trim());
+  return match?.[1] || null;
+}
+
+/**
+ * Kiểm tra URL trỏ chính xác về MinIO endpoint & bucket chứa ảnh bằng chứng đã cấu hình.
+ */
+export function isTrustedMinioEvidenceUrl(
+  urlString: string,
+  minioEndpoint?: string,
+  bucketName?: string,
+): boolean {
+  if (!urlString || !minioEndpoint || !bucketName) return false;
+  try {
+    const target = new URL(urlString);
+    const trustedBase = new URL(minioEndpoint);
+    if (!["http:", "https:"].includes(target.protocol)) return false;
+    if (target.origin !== trustedBase.origin) return false;
+    const cleanBucket = bucketName.replace(/^\/+|\/+$/g, "");
+    if (!cleanBucket) return false;
+    if (target.pathname.includes("..")) return false;
+    return target.pathname.startsWith(`/${cleanBucket}/`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Kiểm tra hợp lệ URL bằng chứng PPE (tương đối nội bộ, MinIO đã cấu hình hoặc Public HTTP/HTTPS URL).
+ */
+export function isSafeEvidenceUrl(
+  urlString: string,
+  options: SafeEvidenceUrlOptions = {},
+): boolean {
+  if (!urlString || typeof urlString !== "string") return false;
+  if (isSafeInternalEvidencePath(urlString)) return true;
+  if (
+    isTrustedMinioEvidenceUrl(
+      urlString,
+      options.minioEndpoint,
+      options.bucketName,
+    )
+  ) {
+    return true;
+  }
+  return isPublicHttpUrl(urlString, options);
+}
+
 /**
  * Kiểm tra URL có phải là public HTTP/HTTPS URL hợp lệ (Static Syntax Check).
  */
@@ -241,6 +318,7 @@ export function isPublicHttpUrl(
   try {
     const parsed = new URL(urlString);
     if (!["http:", "https:"].includes(parsed.protocol)) return false;
+    if (parsed.username || parsed.password) return false;
 
     const allowPrivate = options.allowPrivate ?? false;
     if (allowPrivate) return true;
@@ -510,17 +588,26 @@ export async function resolveSafeRedirectChain(
         pinnedAddresses.sort((a, b) => a.family - b.family);
 
         const client = parsed.protocol === "https:" ? https : http;
+        const cleanHostname = parsed.hostname.replace(/^\[|\]$/g, "");
+        const isHttps = parsed.protocol === "https:";
 
         const { status: fetchedStatus, location: fetchedLocation } =
           await new Promise<{ status: number; location?: string }>(
             (resolve, reject) => {
               const req = client.request(
-                currentUrl,
                 {
+                  protocol: parsed.protocol,
+                  hostname: cleanHostname,
+                  port: parsed.port || (isHttps ? 443 : 80),
+                  path: `${parsed.pathname}${parsed.search}`,
                   method: "HEAD",
+                  headers: {
+                    Host: parsed.host,
+                  },
                   ...(pinnedAddresses.length > 1
                     ? ({ autoSelectFamily: true } as Record<string, unknown>)
                     : {}),
+                  ...(isHttps ? { servername: cleanHostname } : {}),
                   lookup: (_hostname, lookupOpts: any, cb?: any) => {
                     const callback =
                       typeof lookupOpts === "function" ? lookupOpts : cb;
@@ -635,4 +722,75 @@ export async function resolveSafeRedirectChain(
     ips: allIps,
     reason: `Maximum redirect limit (${maxRedirects}) exceeded`,
   };
+}
+
+/**
+ * SEC-31: Xác thực URL an toàn chống tấn công SSRF:
+ * 1. Kiểm tra cú pháp tĩnh (isPublicHttpUrl)
+ * 2. Phân giải DNS tại runtime (resolveAndValidateDns) chống DNS Rebinding
+ * 3. Kiểm tra chuỗi redirect HTTP 30x (resolveSafeRedirectChain) chống redirect về IP nội bộ / Cloud Metadata
+ */
+export async function assertSafePublicUrl(
+  urlStr: string,
+  options: SafeRedirectOptions = {},
+): Promise<void> {
+  if (!urlStr || typeof urlStr !== "string") {
+    throw new AppError(
+      "URL không hợp lệ hoặc bị trống",
+      400,
+      ERROR_CODE.VALIDATION_ERROR,
+    );
+  }
+
+  const allowPrivate = options.allowPrivate ?? false;
+
+  if (!isPublicHttpUrl(urlStr, { allowPrivate })) {
+    throw new AppError(
+      "URL không hợp lệ hoặc trỏ về địa chỉ IP nội bộ bị chặn (SSRF)",
+      400,
+      ERROR_CODE.VALIDATION_ERROR,
+    );
+  }
+
+  if (!allowPrivate) {
+    const result = await resolveSafeRedirectChain(urlStr, options);
+    if (!result.isValid) {
+      throw new AppError(
+        `Phát hiện rủi ro SSRF: ${result.reason || "Địa chỉ đích không phải IP công khai an toàn"}`,
+        400,
+        ERROR_CODE.VALIDATION_ERROR,
+      );
+    }
+  }
+}
+
+/**
+ * SEC-31 (PPE Evidence Extension):
+ * Cho phép đường dẫn tải ảnh nội bộ (`/api/v1/incidents/evidences/:id/download`) và URL MinIO đã whitelist,
+ * đồng thời giữ nguyên toàn bộ hàng rào SSRF & DNS Rebinding với mọi URL ngoài phạm vi tin cậy.
+ */
+export async function assertSafeEvidenceUrl(
+  urlStr: string,
+  options: SafeEvidenceUrlOptions = {},
+): Promise<void> {
+  if (!urlStr || typeof urlStr !== "string") {
+    throw new AppError(
+      "URL không hợp lệ hoặc bị trống",
+      400,
+      ERROR_CODE.VALIDATION_ERROR,
+    );
+  }
+  if (isSafeInternalEvidencePath(urlStr)) {
+    return;
+  }
+  if (
+    isTrustedMinioEvidenceUrl(
+      urlStr,
+      options.minioEndpoint,
+      options.bucketName,
+    )
+  ) {
+    return;
+  }
+  await assertSafePublicUrl(urlStr, options);
 }

@@ -106,6 +106,38 @@ export function formatVietnamDateTime(date: Date): string {
 }
 
 /**
+ * Lấy giờ (0-23) theo múi giờ Việt Nam (UTC+7).
+ */
+export function getVietnamHour(date: Date): number {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return 0;
+  const localDate = new Date(d.getTime() + VIETNAM_OFFSET_MS);
+  return localDate.getUTCHours();
+}
+
+/**
+ * SEC-37: Trả về chuỗi năm và số tuần chuẩn ISO 8601 (ví dụ: '2026-W44', '2022-W52').
+ */
+export function getIsoWeekString(date: Date): string {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return "";
+  const target = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
+  const dayNr = (target.getUTCDay() + 6) % 7;
+  target.setUTCDate(target.getUTCDate() - dayNr + 3);
+  const firstThursday = target.valueOf();
+  target.setUTCMonth(0, 1);
+  if (target.getUTCDay() !== 4) {
+    target.setUTCMonth(0, 1 + ((4 - target.getUTCDay() + 7) % 7));
+  }
+  const weekNum =
+    1 + Math.ceil((firstThursday - target.valueOf()) / 604800000);
+  const weekYear = new Date(firstThursday).getUTCFullYear();
+  return `${weekYear}-W${String(weekNum).padStart(2, "0")}`;
+}
+
+/**
  * Maximum 32-bit signed integer delay for Node.js timers (setTimeout/setInterval).
  * Equivalent to ~24.8 days (2,147,483,647 ms).
  */
