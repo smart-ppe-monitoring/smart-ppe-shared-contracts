@@ -94,7 +94,10 @@ describe("@smart-ppe/common Shared Contracts Test Suite", () => {
         );
       }
 
+      assert.equal(isPrivateOrReservedIp("2001::1"), true);
+      assert.equal(isPrivateOrReservedIp("2001:2::1"), true);
       assert.equal(isPrivateOrReservedIp("8.8.8.8"), false);
+      assert.equal(isPrivateOrReservedIp("2001:4860:4860::8888"), false);
       assert.equal(isPrivateOrReservedIp("2606:4700:4700::1111"), false);
       assert.equal(isPrivateOrReservedHost("[::ffff:0:127.0.0.1]"), true);
     });
