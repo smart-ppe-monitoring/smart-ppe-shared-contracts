@@ -79,6 +79,11 @@ const SYNC_FILES = [
     services: ALL_SERVICES,
   },
   {
+    source: "src/constants/rule-catalog.constant.ts",
+    target: "src/common/constants/rule-catalog.constant.ts",
+    services: ALL_SERVICES,
+  },
+  {
     source: "src/constants/kafka.constant.ts",
     target: "src/common/constants/kafka.constant.ts",
     services: ALL_SERVICES,

@@ -17,6 +17,7 @@ export * from "./permission.constant";
 export * from "./reliability.constant";
 export * from "./reporting.constant";
 export * from "./role.constant";
+export * from "./rule-catalog.constant";
 export * from "./security-txt.constant";
 export * from "./site.constant";
 export * from "./system-config.constant";

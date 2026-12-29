@@ -1,10 +1,9 @@
 import { z } from "zod";
 import {
-  PPE_VIOLATION_TYPES,
   PPE_SEVERITY,
-  PPE_DETECTION_CLASS,
   KAFKA_TOPICS,
 } from "../constants/kafka.constant";
+import { RULE_CODE_REGEX } from "../constants/rule-catalog.constant";
 
 /**
  * Zod Schema cho tọa độ Bounding Box (chuẩn hóa tỷ lệ [0, 1] hoặc pixel)
@@ -21,7 +20,7 @@ export const ppeBoundingBoxSchema = z.object({
  * Zod Schema cho từng đối tượng phát hiện được bởi AI Inference Engine
  */
 export const ppeDetectionItemSchema = z.object({
-  class: z.nativeEnum(PPE_DETECTION_CLASS),
+  class: z.string().trim().min(1).max(64),
   confidence: z
     .number()
     .min(0)
@@ -35,7 +34,11 @@ export const ppeDetectionItemSchema = z.object({
  * Zod Schema cho chi tiết từng hành vi vi phạm an toàn
  */
 export const ppeViolationItemSchema = z.object({
-  violationType: z.nativeEnum(PPE_VIOLATION_TYPES),
+  violationType: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(RULE_CODE_REGEX, "Mã loại vi phạm không hợp lệ"),
   severity: z.nativeEnum(PPE_SEVERITY),
   description: z.string().min(1).describe("Mô tả vi phạm (VD: Thiếu mũ bảo hộ lao động)"),
   confidence: z.number().min(0).max(1),
