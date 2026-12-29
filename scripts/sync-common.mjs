@@ -69,6 +69,16 @@ const SYNC_FILES = [
     services: ALL_SERVICES,
   },
   {
+    source: "src/constants/site.constant.ts",
+    target: "src/common/constants/site.constant.ts",
+    services: ALL_SERVICES,
+  },
+  {
+    source: "src/constants/role.constant.ts",
+    target: "src/common/constants/role.constant.ts",
+    services: ALL_SERVICES,
+  },
+  {
     source: "src/constants/kafka.constant.ts",
     target: "src/common/constants/kafka.constant.ts",
     services: ALL_SERVICES,

@@ -28,6 +28,7 @@ export const DEFAULT_SAFETY_CONFIG = {
   helmetConfirmationDuration: 2,
   confirmationDuration: 2,
   vestConfirmationDuration: 4,
+  restrictedAreaConfirmationDuration: 2,
   cooldownDuration: 30,
   enableNoHelmet: true,
   enableNoVest: true,
