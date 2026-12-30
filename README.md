@@ -1,104 +1,29 @@
-# @smart-ppe/common (smart-ppe-shared-contracts)
+# smart-ppe-shared-contracts
 
-> **Shared Contracts, Kafka Event Schemas, Constants, Types, and Core Utilities** cho toàn bộ hệ thống Microservices Giám sát An toàn Lao động Thông minh (**Smart PPE Monitoring System**).
+Shared TypeScript contracts, constants, Zod validation schemas, error codes, and security helpers (`@smart-ppe/common`) for the **Smart PPE Monitoring** Node.js microservices.
 
-Tài liệu này hiện thực hóa yêu cầu của **Task ALL-03 (Chốt AI → Violation Event Contract)** và phân rã hệ thống theo kiến trúc **Microservices (Chuẩn D08.pdf)**.
+> Part of [`smart-ppe-monitoring`](https://github.com/smart-ppe-monitoring). See [`smart-ppe-infra`](https://github.com/smart-ppe-monitoring/smart-ppe-infra) ([Vietnamese overview](https://github.com/smart-ppe-monitoring/smart-ppe-infra/blob/develop/README.vi.md)) and [ADRs](https://github.com/smart-ppe-monitoring/smart-ppe-infra/tree/develop/docs/adr).
 
----
+## Contents
 
-## 📦 Cài đặt (Installation)
+- **Constants:** Centralized `PERMISSIONS`, `ROLES`, `ERROR_CODE`, Kafka topics (`ppe.catalog.updated`, `ppe.rules.updated`, `ppe.ai_model.deployed`, etc.), `rule-catalog.constant.ts`, and `DEFAULT_SAFETY_CONFIG`.
+- **Validation Schemas:** Dynamic rule-code regex validation (`RULE_CODE_REGEX`), Kafka event schemas, and shared Zod helpers.
+- **Shared Helpers:**
+  - `url.helper.ts` — SSRF IPv4/IPv6 validation (including Teredo/benchmarking `2001::/23`).
+  - `maintenance-guard.helper.ts` — Unified `FULL` / `READ_ONLY` maintenance mode evaluation.
+  - `token-revocation.helper.ts` — Redis revocation timestamp checks across services.
+  - `crypto.helper.ts`, `template.helper.ts`, `ip.helper.ts`, `date.helper.ts`, `pagination.helper.ts`.
+- **Distribution Script:** `scripts/sync-common.mjs` synchronizes and verifies shared contract files across the 7 Node.js microservices (`pnpm run sync:common` / `--check`).
 
-Các microservices (`identity`, `site`, `camera`, `incident`, `notification`, `media`, `reporting`) và client có thể cài đặt thư viện này theo các cách sau:
-
-### 1. Cài đặt trực tiếp qua Git URL (Khuyên dùng)
-```bash
-pnpm add git+https://github.com/smart-ppe-monitoring/smart-ppe-shared-contracts.git
-# hoặc
-npm install git+https://github.com/smart-ppe-monitoring/smart-ppe-shared-contracts.git
-```
-
-### 2. Dùng trong môi trường phát triển cục bộ (Local Development)
-Nếu các repo nằm cạnh nhau trong cùng máy:
-```bash
-cd smart-ppe-site-service
-pnpm add ../smart-ppe-shared-contracts
-```
-
----
-
-## 🏛️ Cấu trúc thư viện
-
-```text
-src/
-├── constants/       # Tất cả hằng số nghiệp vụ, Roles, Permissions, Kafka Topics, Gateway
-├── errors/          # Lớp AppError chuẩn và bảng mã lỗi ERROR_CODE tập trung
-├── types/           # Type định danh Kafka Events, phân trang, sự kiện hệ thống
-├── validations/     # Zod Schemas validate sự kiện Kafka (Task ALL-03) và UUID
-├── helpers/         # UUIDv7 monotonic, SSRF defense, Crypto timing-safe, Date (UTC+7)
-└── index.ts         # Main Entrypoint xuất bản toàn bộ contracts
-```
-
----
-
-## 🚀 Hướng dẫn sử dụng
-
-### 1. Sử dụng Kafka Event Schemas (Task ALL-03 Contract)
-```typescript
-import { 
-  ppeViolationDetectedKafkaEventSchema, 
-  PPEViolationDetectedKafkaEvent,
-  KAFKA_TOPICS 
-} from "@smart-ppe/common";
-
-// Validate payload nhận được từ Kafka topic
-const result = ppeViolationDetectedKafkaEventSchema.safeParse(rawMessage);
-if (result.success) {
-  const event: PPEViolationDetectedKafkaEvent = result.data;
-  console.log(`Đã phát hiện vi phạm: ${event.payload.violationType} tại camera ${event.payload.cameraId}`);
-}
-```
-
-### 2. Sử dụng Constants & Phân quyền động (Dynamic RBAC)
-```typescript
-import { PERMISSIONS, ROLES, PPE_INCIDENT_STATUS } from "@smart-ppe/common";
-
-if (user.role === ROLES.SAFETY_OFFICER) {
-  // Thực thi nghiệp vụ...
-}
-```
-
-### 3. Xử lý Lỗi tập trung (Error Handling)
-```typescript
-import { AppError, ERROR_CODE } from "@smart-ppe/common";
-
-throw new AppError(
-  "Không tìm thấy công trường",
-  404,
-  ERROR_CODE.NOT_FOUND
-);
-```
-
-### 4. Tiện ích chuẩn mật mã & định danh
-```typescript
-import { uuidv7, isPrivateOrReservedIp } from "@smart-ppe/common";
-
-const newId = uuidv7(); // UUIDv7 chuẩn RFC 9562 tối ưu B-Tree index
-```
-
----
-
-## 🛠️ Biên dịch thư viện (Build)
+## Commands
 
 ```bash
-# Cài đặt dependencies
 pnpm install
-
-# Biên dịch TypeScript sang JavaScript & .d.ts declarations
+pnpm exec tsc --noEmit
 pnpm run build
+pnpm test
+
+# Sync or verify shared constants/helpers across sibling services
+pnpm run sync:common
+node scripts/sync-common.mjs --check
 ```
-
----
-
-## 📜 Giấy phép & Bản quyền
-Đồ án Tốt nghiệp: Hệ thống Giám sát An toàn Lao động Thông minh trên nền tảng Microservices (Chuẩn D08.pdf).
-Tổ chức GitHub: [smart-ppe-monitoring](https://github.com/smart-ppe-monitoring).
