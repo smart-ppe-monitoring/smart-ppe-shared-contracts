@@ -124,6 +124,21 @@ const SYNC_FILES = [
     services: ALL_SERVICES,
   },
   {
+    source: "src/helpers/trace-context.helper.ts",
+    target: "src/common/helpers/trace-context.helper.ts",
+    services: ALL_SERVICES,
+  },
+  {
+    source: "src/helpers/structured-logger.helper.ts",
+    target: "src/common/helpers/structured-logger.helper.ts",
+    services: ALL_SERVICES,
+  },
+  {
+    source: "src/helpers/metrics.helper.ts",
+    target: "src/common/helpers/metrics.helper.ts",
+    services: ALL_SERVICES,
+  },
+  {
     source: "src/validations/common.validation.ts",
     target: "src/common/validations/common.validation.ts",
     services: ALL_SERVICES,

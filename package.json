@@ -29,6 +29,7 @@
     "test": "pnpm run build && node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "prom-client": "^15.1.3",
     "uuidv7": "^1.2.1",
     "zod": "^3.25.76"
   },
